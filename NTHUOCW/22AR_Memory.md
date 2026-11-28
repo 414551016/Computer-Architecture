@@ -766,20 +766,63 @@ Tag - Index - Offset
 ## Block Size Considerations | 區塊大小（Block Size）的設計考量(35:42)
 <div align="left" >
   <img src="./Images/22AR_Memory-0021.png" width="80%"> (35:42)
+  <img src="./Images/22AR_Memory-0021-1.webp" width="80%">
 </div>
 
 教學內容英/中翻譯比對
+<br>Block Size on Performance | 區塊大小（Block Size）對效能的影響
+- Increase block size tends to decrease miss rate <br>增加區塊大小通常有降低失誤率（Miss Rate）的趨勢
 
+數據圖表標註 (Chart Labels):
+- Y 軸：Miss rate (0%, 5%, 10%) | 縱軸：失誤率（Miss rate）（範圍 0% 至 10%）
+- X 軸：Block size (16, 32, 64, 128, 256) | 橫軸：區塊大小（Block size）（單位為 Bytes，從 16 到 256）
+- 四條曲線標示：4K, 16K, 64K, 256K<br>代表四種不同「快取總容量（Cache Size）」的實驗曲線（4 KB、16 KB、64 KB、256 KB）
 
+教學重點內容
+<br>這張經典數據圖（出自 Hennessy & Patterson 教科書）精準驗證了上一張投影片所講的物理與架構法則，核心重點包含三個觀察維度：
+- block size 大 → 一次能載入更多鄰近資料 → hit rate 可能上升。
+- 但如果 block size 過大，接近整個 cache 的大小，實際能存放的 block 變少，反而會降低 hit rate。
+- 整體趨勢（空間局部性的威力）：無論快取總容量多大，當 Block Size 從 16 Bytes 適度增加到 32 或 64 Bytes 時，所有曲線的 Miss Rate 都會明顯下降，證明加大區塊確實能有效發揮空間局部性（Spatial Locality）。
+- 小容量快取的「U 型反彈現象」（4K 與 16K 曲線）：觀察最上方的 4K 快取曲線（以及較不明顯的 16K 曲線），當 Block Size 超過 64 Bytes 繼續放大到 128 甚至 256 Bytes 時，失誤率不僅不再下降，反而觸底反彈、大幅飆升（4K 快取在 256 Bytes 時的失誤率甚至比 16 Bytes 時還高！）。原因正是上一張投影片提到的：總容量只有 4K 時，把單一區塊切到 256 Bytes 導致整個快取只剩下區區 16 個格子，劇烈的衝突競爭（Conflict Miss）與快取污染（Pollution）徹底壓垮了空間局部性的好處。
+- 大容量快取的緩衝能力（64K 與 256K 曲線）：當快取總容量夠大（如 64K 或 256K）時，即使單一區塊放大到 256 Bytes，總區塊數依然充足，因此衝突惡化的現象大幅減緩，曲線趨於平緩。
 
+我的看法與系統設計連結：
+- **「64 Bytes Cache Line」成為業界黃金標準的鐵證**：把視線聚焦在圖表橫軸中央的 64 刻度——在 4K、16K、64K 甚至 256K 這四條不同容量的曲線上，64 Bytes 幾乎都是失誤率曲線的最低點（或轉折平緩點）！而且別忘了這張圖只畫出了 Miss Rate，如果再把隨區塊變大而線性上升的 Miss Penalty 乘進去計算總時間（AMAT），超過 64 Bytes 的效能懲罰會更加顯著。這張圖完美解釋了為何從 Intel x86 到 Apple Silicon／ARM 架構，現代 CPU 的 Cache Line 大小幾乎清一色定案為 64 Bytes。
+- 從圖表讀取「建築師思維」：在計算機結構的學習中，看懂這張圖的關鍵在於學會「控制變因與邊界條件分析」——沒有任何一個參數調整是線性無限變好的（No Silver Bullet）；當你看到 4K 曲線在右半邊往上翹時，腦中就要能立刻浮現「Block 變大 $\rightarrow$ Block 數量變少 $\rightarrow$ Conflict Miss 暴增」的因果鏈。
 
+內容總結：
+- 本投影片以實際實驗數據圖表，呈現區塊大小（16 至 256 Bytes）與快取總容量（4K 至 256K）對失誤率的綜合影響。初期適度增加區塊大小確實能藉由空間局部性降低失誤率；然而在小容量快取（如 4K 與 16K）中，當區塊超過 64 Bytes 繼續放大時，因總區塊數急劇減少引發嚴重衝突與污染，失誤率反而出現明顯反彈上升。相對地，大容量快取（64K、256K）因格子數充足較不受影響。圖表數據印證了 64 Bytes 作為現代快取區塊大小的黃金平衡點。
 
+## Cache Misses | 快取失誤處理機制
+<div align="left" >
+  <img src="./Images/22AR_Memory-0022.png" width="80%"> (37:40)
+</div>
 
+教學內容英/中翻譯比對
+<br>Cache Misses | 快取失誤處理機制
+<br>Read Hit and Miss: | 讀取命中（Read Hit）與讀取失誤（Read Miss）：
+- On cache hit, CPU proceeds normally | 當發生快取命中（Cache Hit）時，CPU 正常繼續執行指令
+- On cache miss | 當發生快取失誤（Cache Miss）時：
+  - Stall the CPU pipeline | 暫停（Stall / 凍結）CPU 管線執行
+  - Fetch block from next level of hierarchy | 從記憶體階層的下一層（如 L2 Cache 或主記憶體 DRAM）擷取目標資料區塊
+  - Instruction cache miss | 若為「指令快取失誤（Instruction Cache Miss）」：
+    - Restart instruction fetch<br>待指令區塊載入後，重新啟動（Restart）該指令的擷取階段（IF Stage）
+  - Data cache miss | 若為「資料快取失誤（Data Cache Miss）」：
+    - Complete data access <br>待資料區塊載入後，完成該筆資料的記憶體存取（MEM Stage）並繼續後續管線階段
 
+教學重點內容：
+<br>這張投影片將「記憶體系統」與先前所學的「CPU 管線（Pipeline）」正式串聯起來，揭示了快取失誤在處理器內部引發的連鎖反應，核心重點包含三個層面：
+- 「停頓（Stall）」是快取失誤的直接代價：在理想的管線化處理器中，每個時脈週期（Clock Cycle）都能推進一條指令；但一旦發生 Cache Miss，因為後續指令需要依賴這條指令抓回來的指令碼或運算元，控制單元必須發出訊號 Stall（凍結）整個 CPU 管線（通常透過將管線暫存器設為不寫入、維持 PC 不變來實現），直到下層記憶體把整塊 Block 搬進快取為止。這段被迫凍結的時脈週期，正是我們前面計算的 Miss Penalty（失誤懲罰）。
+- 指令快取（I-Cache）與資料快取（D-Cache）的復原差異：現代處理器普遍採用哈佛架構（Modified Harvard Architecture），將 L1 Cache 拆分為指令快取與資料快取。兩者發生 Miss 時，管線恢復執行的切入點不同：
+  - I-Cache Miss（發生在管線第 1 級 IF 階段）：指令本身根本還沒抓到，所以資料回來後必須重新執行指令擷取（Restart instruction fetch）。
+  - D-Cache Miss（通常發生在管線第 4 級 MEM 階段，如執行 lw 指令時）：指令早已解碼並算好記憶體位址了，只是卡在記憶體讀寫階段等資料，因此資料載入快取後只需直接完成該次資料存取（Complete data access）即可交給下一級寫回（WB）。
 
+我的看法與系統設計連結：
+- 「凍結管線（In-Order Stall）」vs. 現代亂序執行（Out-of-Order Execution）的演進：這張投影片展示的是經典五級循序管線（In-Order Pipeline）最直覺的處理方式——「一個人卡住，整條產線全部停下來等（Stall the CPU pipeline）」。而在現代高效能處理器（如 Apple M 系列、Intel Core 或 AMD Ryzen）中，為了避免一次動輒數百個週期的 DRAM 存取讓整顆 CPU 閒置，工程師導入了 Non-blocking Cache（非阻塞式快取） 搭配 Out-of-Order Execution（亂序執行）：當某條 load 指令發生 D-Cache Miss 時，CPU 不會全線凍結，而是把它放進保留站（Reservation Station）等待，先搶先執行後面不依賴該資料的獨立指令，藉此把 Miss Penalty 隱藏起來（Latency Hiding）。
+- 承上啟下的課程邏輯（從 Read 走向 Write）：注意這張投影片左上角的第一行小標題寫著 Read Hit and Miss:（讀取命中與失誤）。講者刻意把範圍限定在「讀取（Read）」，因為讀取不會改變記憶體內容，處理相對單純；這也精準預告了下一張投影片的主題——Write Hit and Miss（寫入命中與失誤策略，如 Write-Through 與 Write-Back），也就是四大設計問題中的 Q4！
 
-
-
+內容總結：
+- 本投影片說明當讀取操作（Read）發生快取命中或失誤時，CPU 管線的處理流程。若為快取命中（Hit），CPU 依正常節奏繼續執行；一旦發生失誤（Miss），控制單元必須立即暫停（Stall）CPU 管線，並從記憶體階層的下一層擷取目標區塊。待區塊載入快取後，依失誤類型採取不同復原動作：若為指令快取失誤，需重新啟動指令擷取（Restart instruction fetch）；若為資料快取失誤，則直接完成該筆資料存取（Complete data access）並解除管線停頓。
 
 
 
